@@ -479,17 +479,21 @@ void tlbS3FIFOinsert(int pageNumber, int frameNumber, int s3lengths[3])
     // First, search each queue for the correct translation
     // If we find it in the init queue, increment it's number of uses
     for (int i = 0; i < s3lengths[0]; i++) {
-        if (tlbTable->initPages[i] == pageNumber && tlbTable->initUses[i] < 3) {
-            tlbTable->initUses[i]++;
+        if (tlbTable->initPages[i] == pageNumber) {
+            if (tlbTable->initUses[i] < 3) {
+                tlbTable->initUses[i]++;
+            }
             return;
         }
     }
     
     // If we find it in the main queue, increment it's number of uses
     for (int i = 0; i < s3lengths[1]; i++) {
-        if (tlbTable->mainPages[i] == pageNumber && tlbTable->mainUses[i] < 3) {
-            tlbTable->mainUses[i]++;
-            return;
+        if (tlbTable->mainPages[i] == pageNumber) {
+            if (tlbTable->mainUses[i] < 3) {
+                tlbTable->mainUses[i]++;
+            }
+            return
         }
     }
 
