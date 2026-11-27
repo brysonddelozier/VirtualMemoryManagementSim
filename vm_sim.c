@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <unistd.h>
 #include <string.h>
 #include <alloca.h>
@@ -24,7 +25,7 @@
 #define MAX_ADDR_LEN      10        // The number of characters to read for each line from input file.
 #define PAGE_READ_SIZE    256       // Number of bytes to read
 
-typedef enum { false = 0, true = !false } bool; // Simple true or false boolean -- unsure if I want to use yet
+//typedef enum { false = 0, true = !false } bool; // Simple true or false boolean -- unsure if I want to use yet
 
 /*
     vmTable is a generic struct defined type that is used to implement any
@@ -74,6 +75,7 @@ signed char fileReadBuffer[PAGE_READ_SIZE];
 signed char translatedValue;
 
 // Function Prototypes
+void printArray(int arr[], int size);
 void translateAddress(int s3lengths[3]);
 void readFromStore(int pageNumber);
 void tlbFIFOinsert(int pageNumber, int frameNumber);
@@ -188,6 +190,14 @@ int main(int argc, char *argv[])
     freeVMtable(&pageTable);
     freeDRAM(&dram, TOTAL_FRAME_COUNT);
     return 0;
+}
+
+
+void printArray(int arr[], int size)
+{
+    for (int i = 0; i < size; i++) {
+        printf("%d \n", arr[i]);
+    }
 }
 
 
@@ -469,7 +479,7 @@ void tlbS3FIFOinsert(int pageNumber, int frameNumber, int s3lengths[3])
     // First, search each queue for the correct translation
     // If we find it in the init queue, increment it's number of uses
     for (int i = 0; i < s3lengths[0]; i++) {
-        if (tlbTable->initPages[i] == pageNumber) {
+        if (tlbTable->initPages[i] == pageNumber && tlbTable->initUses[i] < 3) {
             tlbTable->initUses[i]++;
             return;
         }
@@ -477,7 +487,7 @@ void tlbS3FIFOinsert(int pageNumber, int frameNumber, int s3lengths[3])
     
     // If we find it in the main queue, increment it's number of uses
     for (int i = 0; i < s3lengths[1]; i++) {
-        if (tlbTable->mainPages[i] == pageNumber) {
+        if (tlbTable->mainPages[i] == pageNumber && tlbTable->mainUses[i] < 3) {
             tlbTable->mainUses[i]++;
             return;
         }
@@ -486,19 +496,46 @@ void tlbS3FIFOinsert(int pageNumber, int frameNumber, int s3lengths[3])
     // If we find it in the ghost queue, put it into main with 1 vote
     for (int i = 0; i < s3lengths[2]; i++) {
         if (tlbTable->ghostPages[i] == pageNumber) {
-            // Find the least popular entry in main
-            int leastVotes = 1000;
-            int leastPopularJ = 0;
-            for (int j = 0; j < s3lengths[1]; j++) {
-                if (tlbTable->mainUses[j] < leastVotes) {
-                    leastVotes = tlbTable->mainUses[j];
-                    leastPopularJ = j;
+            bool relocatedToMain = false;
+            while (!relocatedToMain) {
+                // Check if the last entry in main has more than 0 votes
+                if (tlbTable->mainUses[s3lengths[1] - 1] > 0) {
+                    // Thus, we put it back to the front of main. We need to save its information for reassignment.
+                    int reEnteredPageNum = tlbTable->mainPages[s3lengths[1] - 1];
+                    int reEnteredFrameNum = tlbTable->mainFrames[s3lengths[1] - 1];
+                    int reEnteredUses = tlbTable->mainUses[s3lengths[1] - 1] - 1;
+                    // Move everything else up a spot in the queue
+                    for (int j = s3lengths[1] - 1; j > 0; j--) {
+                        tlbTable->mainPages[j] = tlbTable->mainPages[j - 1];
+                        tlbTable->mainFrames[j] = tlbTable->mainFrames[j - 1]; 
+                        tlbTable->mainUses[j] = tlbTable->mainUses[j - 1];    
+                    }
+                    // Put the last entry back at the front, with 1 less use
+                    tlbTable->mainPages[0] = reEnteredPageNum;
+                    tlbTable->mainFrames[0] = reEnteredFrameNum;
+                    tlbTable->mainUses[0] = reEnteredUses;
+                }
+                else {
+                    // We aren't recycling the last entry in main, so move it to ghost
+                    for (int i = s3lengths[2] - 1; i > 0; i--) {
+                        tlbTable->ghostPages[i] = tlbTable->ghostPages[i - 1];
+                        tlbTable->ghostFrames[i] = tlbTable->ghostFrames[i - 1];
+                    }
+                    tlbTable->ghostPages[0] = tlbTable->mainPages[s3lengths[1] - 1];
+                    tlbTable->ghostFrames[0] = tlbTable->mainFrames[s3lengths[1] - 1];
+                    // Move everything in the queue up
+                    for (int j = s3lengths[1] - 1; j > 0; j--) {
+                        tlbTable->mainPages[j] = tlbTable->mainPages[j - 1];
+                        tlbTable->mainFrames[j] = tlbTable->mainFrames[j - 1]; 
+                        tlbTable->mainUses[j] = tlbTable->mainUses[j - 1];    
+                    }
+                    // Put the new entry at the beginning of main
+                    tlbTable->mainPages[0] = pageNumber;
+                    tlbTable->mainFrames[0] = frameNumber;
+                    tlbTable->mainUses[0] = 1;
+                    relocatedToMain = true;
                 }
             }
-            // Replace that entry with our new one
-            tlbTable->mainPages[leastPopularJ] = pageNumber;
-            tlbTable->mainFrames[leastPopularJ] = frameNumber;
-            tlbTable->mainUses[leastPopularJ] = 1;
 
             // Now slide the ghost queue back so we don't have any duplicates
             // If we're already at the last spot in the ghost queue, we don't have to loop thru it
@@ -523,20 +560,47 @@ void tlbS3FIFOinsert(int pageNumber, int frameNumber, int s3lengths[3])
     // If we didn't find it, add it to init
     // If we used the last entry in init, move it to main
     if (tlbTable->initUses[s3lengths[0] - 1] > 0) {
-        // Find the least popular entry in main
-        int leastVotes = 1000;
-        int leastPopularJ = 0;
-        for (int j = 0; j < s3lengths[1]; j++) {
-            if (tlbTable->mainUses[j] < leastVotes) {
-                leastVotes = tlbTable->mainUses[j];
-                leastPopularJ = j;
+        int relocatedUses = tlbTable->initUses[s3lengths[0] - 1];
+        bool relocatedToMain = false;
+        while (!relocatedToMain) {
+            // Check if the last entry in main has more than 0 votes
+            if (tlbTable->mainUses[s3lengths[1] - 1] > 0) {
+                // Thus, we put it back to the front of main. We need to save its information for reassignment.
+                int reEnteredPageNum = tlbTable->mainPages[s3lengths[1] - 1];
+                int reEnteredFrameNum = tlbTable->mainFrames[s3lengths[1] - 1];
+                int reEnteredUses = tlbTable->mainUses[s3lengths[1] - 1] - 1;
+                // Move everything else up a spot in the queue
+                for (int j = s3lengths[1] - 1; j > 0; j--) {
+                    tlbTable->mainPages[j] = tlbTable->mainPages[j - 1];
+                    tlbTable->mainFrames[j] = tlbTable->mainFrames[j - 1]; 
+                    tlbTable->mainUses[j] = tlbTable->mainUses[j - 1];    
+                }
+                // Put the last entry back at the front, with 1 less use
+                tlbTable->mainPages[0] = reEnteredPageNum;
+                tlbTable->mainFrames[0] = reEnteredFrameNum;
+                tlbTable->mainUses[0] = reEnteredUses;
+            }
+            else {
+                // We aren't recycling the last entry in main, so move it to ghost
+                for (int i = s3lengths[2] - 1; i > 0; i--) {
+                    tlbTable->ghostPages[i] = tlbTable->ghostPages[i - 1];
+                    tlbTable->ghostFrames[i] = tlbTable->ghostFrames[i - 1];
+                }
+                tlbTable->ghostPages[0] = tlbTable->mainPages[s3lengths[1] - 1];
+                tlbTable->ghostFrames[0] = tlbTable->mainFrames[s3lengths[1] - 1];
+                // Move everything in the mainqueue up
+                for (int j = s3lengths[1] - 1; j > 0; j--) {
+                    tlbTable->mainPages[j] = tlbTable->mainPages[j - 1];
+                    tlbTable->mainFrames[j] = tlbTable->mainFrames[j - 1]; 
+                    tlbTable->mainUses[j] = tlbTable->mainUses[j - 1];    
+                }
+                // Put the new entry at the beginning of main
+                tlbTable->mainPages[0] = pageNumber;
+                tlbTable->mainFrames[0] = frameNumber;
+                tlbTable->mainUses[0] = relocatedUses;
+                relocatedToMain = true;
             }
         }
-
-        // Replace that entry with the last one from init
-        tlbTable->mainPages[leastPopularJ] = tlbTable->initPages[s3lengths[0] - 1];
-        tlbTable->mainFrames[leastPopularJ] = tlbTable->initFrames[s3lengths[0] - 1];
-        tlbTable->mainUses[leastPopularJ] = tlbTable->initUses[s3lengths[0] - 1];
     }
     // If we didn't use the last entry in init, move it to ghost
     else {
