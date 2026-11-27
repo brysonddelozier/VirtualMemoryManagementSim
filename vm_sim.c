@@ -493,21 +493,22 @@ void tlbS3FIFOinsert(int pageNumber, int frameNumber, int s3lengths[3])
             if (tlbTable->mainUses[i] < 3) {
                 tlbTable->mainUses[i]++;
             }
-            return
+            return;
         }
     }
 
     // If we find it in the ghost queue, put it into main with 1 vote
     for (int i = 0; i < s3lengths[2]; i++) {
         if (tlbTable->ghostPages[i] == pageNumber) {
+            // First, we need to make room in main
             bool relocatedToMain = false;
             while (!relocatedToMain) {
                 // Check if the last entry in main has more than 0 votes
                 if (tlbTable->mainUses[s3lengths[1] - 1] > 0) {
                     // Thus, we put it back to the front of main. We need to save its information for reassignment.
-                    int reEnteredPageNum = tlbTable->mainPages[s3lengths[1] - 1];
-                    int reEnteredFrameNum = tlbTable->mainFrames[s3lengths[1] - 1];
-                    int reEnteredUses = tlbTable->mainUses[s3lengths[1] - 1] - 1;
+                    int lastMainPageNum = tlbTable->mainPages[s3lengths[1] - 1];
+                    int lastMainFrameNum = tlbTable->mainFrames[s3lengths[1] - 1];
+                    int lastMainUses = tlbTable->mainUses[s3lengths[1] - 1] - 1;
                     // Move everything else up a spot in the queue
                     for (int j = s3lengths[1] - 1; j > 0; j--) {
                         tlbTable->mainPages[j] = tlbTable->mainPages[j - 1];
@@ -515,32 +516,44 @@ void tlbS3FIFOinsert(int pageNumber, int frameNumber, int s3lengths[3])
                         tlbTable->mainUses[j] = tlbTable->mainUses[j - 1];    
                     }
                     // Put the last entry back at the front, with 1 less use
-                    tlbTable->mainPages[0] = reEnteredPageNum;
-                    tlbTable->mainFrames[0] = reEnteredFrameNum;
-                    tlbTable->mainUses[0] = reEnteredUses;
+                    tlbTable->mainPages[0] = lastMainPageNum;
+                    tlbTable->mainFrames[0] = lastMainFrameNum;
+                    tlbTable->mainUses[0] = lastMainUses;
                 }
+                // Else, put the last entry in main to the front of init
+                // This makes room in main for the entry we found in ghost
                 else {
-                    // We aren't recycling the last entry in main, so move it to ghost
-                    for (int i = s3lengths[2] - 1; i > 0; i--) {
-                        tlbTable->ghostPages[i] = tlbTable->ghostPages[i - 1];
-                        tlbTable->ghostFrames[i] = tlbTable->ghostFrames[i - 1];
-                    }
-                    tlbTable->ghostPages[0] = tlbTable->mainPages[s3lengths[1] - 1];
-                    tlbTable->ghostFrames[0] = tlbTable->mainFrames[s3lengths[1] - 1];
-                    // Move everything in the queue up
+
+                    // Get the last entry in main
+                    int lastMainPageNum = tlbTable->mainPages[s3lengths[1] - 1];
+                    int lastMainFrameNum = tlbTable->mainFrames[s3lengths[1] - 1];
+
+                    // Slide everything up in main
                     for (int j = s3lengths[1] - 1; j > 0; j--) {
                         tlbTable->mainPages[j] = tlbTable->mainPages[j - 1];
                         tlbTable->mainFrames[j] = tlbTable->mainFrames[j - 1]; 
                         tlbTable->mainUses[j] = tlbTable->mainUses[j - 1];    
                     }
-                    // Put the new entry at the beginning of main
-                    tlbTable->mainPages[0] = pageNumber;
-                    tlbTable->mainFrames[0] = frameNumber;
+                    
+                    // Put the entry we found in ghost back to the front of main
+                    tlbTable->mainPages[0] = tlbTable->ghostPages[i];
+                    tlbTable->mainFrames[0] = tlbTable->ghostFrames[i];
                     tlbTable->mainUses[0] = 1;
                     relocatedToMain = true;
+
+                    // Now that an entry from the ghost queue was removed, adjust it accordingly
+                    for (int k = i; k > 0; k--) {
+                        tlbTable->ghostPages[k] = tlbTable->ghostPages[k - 1];
+                        tlbTable->ghostFrames[k] = tlbTable->ghostFrames[k - 1];
+                    }
+                    // Put the entry we evicted from main at the front of the ghost queue
+                    tlbTable->ghostPages[0] = lastMainPageNum;
+                    tlbTable->ghostFrames[0] = lastMainFrameNum;
                 }
             }
 
+            // I don't think any of this code is accurate
+            /*
             // Now slide the ghost queue back so we don't have any duplicates
             // If we're already at the last spot in the ghost queue, we don't have to loop thru it
             if (i == s3lengths[2] - 1) {
@@ -557,6 +570,7 @@ void tlbS3FIFOinsert(int pageNumber, int frameNumber, int s3lengths[3])
                 tlbTable->ghostPages[s3lengths[2] - 1] = -1;
                 tlbTable->ghostFrames[s3lengths[2] - 1] = -1;
             }
+            */
             return;
         }
     }
@@ -564,15 +578,15 @@ void tlbS3FIFOinsert(int pageNumber, int frameNumber, int s3lengths[3])
     // If we didn't find it, add it to init
     // If we used the last entry in init, move it to main
     if (tlbTable->initUses[s3lengths[0] - 1] > 0) {
-        int relocatedUses = tlbTable->initUses[s3lengths[0] - 1];
-        bool relocatedToMain = false;
-        while (!relocatedToMain) {
+        bool lastInitToMain = false;
+        while (!lastInitToMain) {
             // Check if the last entry in main has more than 0 votes
             if (tlbTable->mainUses[s3lengths[1] - 1] > 0) {
                 // Thus, we put it back to the front of main. We need to save its information for reassignment.
-                int reEnteredPageNum = tlbTable->mainPages[s3lengths[1] - 1];
-                int reEnteredFrameNum = tlbTable->mainFrames[s3lengths[1] - 1];
-                int reEnteredUses = tlbTable->mainUses[s3lengths[1] - 1] - 1;
+                int lastMainPageNum = tlbTable->mainPages[s3lengths[1] - 1];
+                int lastMainFrameNum = tlbTable->mainFrames[s3lengths[1] - 1];
+                // Subtract 1 from it's uses, if all the items in main have at least 1 use, we don't want an infinite loop!
+                int lastMainUses = tlbTable->mainUses[s3lengths[1] - 1] - 1;
                 // Move everything else up a spot in the queue
                 for (int j = s3lengths[1] - 1; j > 0; j--) {
                     tlbTable->mainPages[j] = tlbTable->mainPages[j - 1];
@@ -580,9 +594,9 @@ void tlbS3FIFOinsert(int pageNumber, int frameNumber, int s3lengths[3])
                     tlbTable->mainUses[j] = tlbTable->mainUses[j - 1];    
                 }
                 // Put the last entry back at the front, with 1 less use
-                tlbTable->mainPages[0] = reEnteredPageNum;
-                tlbTable->mainFrames[0] = reEnteredFrameNum;
-                tlbTable->mainUses[0] = reEnteredUses;
+                tlbTable->mainPages[0] = lastMainPageNum;
+                tlbTable->mainFrames[0] = lastMainFrameNum;
+                tlbTable->mainUses[0] = lastMainUses;
             }
             else {
                 // We aren't recycling the last entry in main, so move it to ghost
@@ -592,17 +606,17 @@ void tlbS3FIFOinsert(int pageNumber, int frameNumber, int s3lengths[3])
                 }
                 tlbTable->ghostPages[0] = tlbTable->mainPages[s3lengths[1] - 1];
                 tlbTable->ghostFrames[0] = tlbTable->mainFrames[s3lengths[1] - 1];
-                // Move everything in the mainqueue up
+                // Move everything in the main queue up
                 for (int j = s3lengths[1] - 1; j > 0; j--) {
                     tlbTable->mainPages[j] = tlbTable->mainPages[j - 1];
                     tlbTable->mainFrames[j] = tlbTable->mainFrames[j - 1]; 
                     tlbTable->mainUses[j] = tlbTable->mainUses[j - 1];    
                 }
-                // Put the new entry at the beginning of main
-                tlbTable->mainPages[0] = pageNumber;
-                tlbTable->mainFrames[0] = frameNumber;
-                tlbTable->mainUses[0] = relocatedUses;
-                relocatedToMain = true;
+                // Put the last entry in init at the beginning of main
+                tlbTable->mainPages[0] = tlbTable->initPages[s3lengths[0] - 1];
+                tlbTable->mainFrames[0] = tlbTable->initFrames[s3lengths[0] - 1];
+                tlbTable->mainUses[0] = tlbTable->initUses[s3lengths[0] - 1];
+                lastInitToMain = true;
             }
         }
     }
