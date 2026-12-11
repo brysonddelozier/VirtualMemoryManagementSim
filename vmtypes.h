@@ -23,6 +23,12 @@ typedef struct vmTable_t {
     int *ghostFrames;
     int *s3lengths[3];
 
+    // the 2 queues for 2 Layer FIFO
+    int *firstLevelPages;
+    int *firstLevelFrames;
+    int *secondLevelPages;
+    int *secondLevelFrames;
+
     int length;
     int pageFaultCount;
     int tlbHitCount;

@@ -83,6 +83,8 @@ void tlbLRUinsert(int pageNumber, int frameNumber);
 void tlbLRU2insert(int pageNumber, int frameNumber);
 void tlbS3FIFOinsert(int pageNumber, int frameNumber, int s3lengths[3]);
 void tlbSIEVEinsert(int pageNumber, int frameNumber);
+void tlb2layerFIFOinsert(int pageNumber, int frameNumber);
+void tlbRandomInsert(int pageNumber, int frameNumber);
 int getOldestEntry(int tlbSize);
 double getAvgTimeInBackingStore();
 
@@ -129,9 +131,9 @@ int main(int argc, char *argv[])
     } while (display_choice != 'n' && display_choice != 'y');
 
     do {
-        printf("Choose TLB Replacement Strategy [1: FIFO, 2: LRU, 3: S3-FIFO, 4: SIEVE, 5: LRU2]: ");
+        printf("Choose TLB Replacement Strategy [1: FIFO, 2: LRU, 3: S3-FIFO, 4: SIEVE, 5: 2LAYER, 6: RANDOM]: ");
         scanf("\n%c", &algo_choice);
-    } while (algo_choice != '1' && algo_choice != '2' && algo_choice != '3' && algo_choice != '4' && algo_choice != '5');
+    } while (algo_choice != '1' && algo_choice != '2' && algo_choice != '3' && algo_choice != '4' && algo_choice != '5' && algo_choice != '6');
 
 
 
@@ -164,7 +166,10 @@ int main(int argc, char *argv[])
         algoName = "SIEVE";
     }
     else if (algo_choice == '5') {
-        algoName = "LRU2";
+        algoName = "2LAYER";
+    }
+    else if (algo_choice == '6') {
+        algoName = "RANDOM";
     }
 
     printf("\n-----------------------------------------------------------------------------------\n");
@@ -286,7 +291,10 @@ void translateAddress(int s3lengths[3])
         tlbSIEVEinsert(page_number, frame_number);
     }
     else if (algo_choice == '5') {
-        tlbLRU2insert(page_number, frame_number);
+        tlb2layerFIFOinsert(page_number, frame_number);
+    }
+    else if (algo_choice == '6') {
+        tlbRandomInsert(page_number, frame_number);
     }
 
     // Frame number and offset used to get the signed translatedValue stored at that address
@@ -703,6 +711,72 @@ void tlbSIEVEinsert(int pageNumber, int frameNumber)
             }
         }
     }
+    return;
+}
+
+
+void tlb2layerFIFOinsert(int pageNumber, int frameNumber) {
+    // look for it on the second level
+    for (int i = 0; i < TLB_SIZE; i++) {
+        if (tlbTable->secondLevelPages[i] == pageNumber) {
+            return;
+        }
+    }
+    
+    // look for it on the first level
+    for (int i = 0; i < TLB_SIZE; i++) {
+        // if we find it, promote it to the second level
+        if (tlbTable->firstLevelPages[i] == pageNumber) {
+            // save the last entry on the second level for later
+            int lastPageNum = tlbTable->secondLevelPages[TLB_SIZE - 1];
+            int lastFrameNum = tlbTable->secondLevelFrames[TLB_SIZE - 1];
+            // increment the second level queue
+            for (int j = TLB_SIZE - 1; j > 0; j--) {
+                tlbTable->secondLevelPages[j] = tlbTable->secondLevelPages[j - 1];
+                tlbTable->secondLevelFrames[j] = tlbTable->secondLevelFrames[j - 1];
+            }
+            // put our entry at the beginning of the second queue
+            tlbTable->secondLevelPages[0] = pageNumber;
+            tlbTable->secondLevelFrames[0] = frameNumber;
+
+            // increment the first level queue
+            for (int j = i; j > 0; j--) {
+                tlbTable->firstLevelPages[j] = tlbTable->firstLevelPages[j - 1];
+                tlbTable->firstLevelFrames[j] = tlbTable->firstLevelFrames[j - 1];
+            }
+
+            // put the entry we kicked from the end of the second queue back to the beginning of the first
+            tlbTable->firstLevelPages[0] = lastPageNum;
+            tlbTable->firstLevelFrames[0] = lastFrameNum;
+
+            return;
+        }
+    }
+
+    // TLB miss, so just increment the first queue
+    for (int j = TLB_SIZE - 1; j > 0; j--) {
+        tlbTable->firstLevelPages[j] = tlbTable->firstLevelPages[j - 1];
+        tlbTable->firstLevelFrames[j] = tlbTable->firstLevelFrames[j - 1];
+    }
+    tlbTable->firstLevelPages[0] = pageNumber;
+    tlbTable->firstLevelFrames[0] = frameNumber;
+
+    return;
+}
+
+
+void tlbRandomInsert(int pageNumber, int frameNumber) {
+    // first fill the TLB
+    if (tlbTable->pageNums[TLB_SIZE - 1] == -1) {
+        tlbTable->pageNums[nextTLBentry] = pageNumber;
+        tlbTable->frameNums[nextTLBentry] = frameNumber;
+        return;
+    }
+
+    // then randomly replace
+    int random_index = rand() % TLB_SIZE;
+    tlbTable->pageNums[random_index] = pageNumber;
+    tlbTable->frameNums[random_index] = frameNumber;
     return;
 }
 

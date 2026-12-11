@@ -30,6 +30,11 @@ vmTable_t* createVMtable(int length, int s3lengths[])
     new_table->ghostPages = malloc(sizeof(int) * s3lengths[2]);
     new_table->ghostFrames = malloc(sizeof(int) * s3lengths[2]);
 
+    new_table->firstLevelPages = malloc(sizeof(int) * length / 2);
+    new_table->firstLevelFrames = malloc(sizeof(int) * length / 2);
+    new_table->secondLevelPages = malloc(sizeof(int) * length / 2);
+    new_table->secondLevelFrames = malloc(sizeof(int) * length / 2);
+
     new_table->pageFaultCount = 0;
     new_table->tlbHitCount = 0;
     new_table->tlbMissCount = 0;
@@ -41,6 +46,13 @@ vmTable_t* createVMtable(int length, int s3lengths[])
         new_table->pointers[i] = 0;
         new_table->numUses[i] = 0;
         new_table->entryAges[i] = 0;
+    }
+
+    for (int i = 0; i < length / 2; i++) {
+        new_table->firstLevelPages[i] = -1;
+        new_table->firstLevelFrames[i] = -1;
+        new_table->secondLevelPages[i] = -1;
+        new_table->secondLevelFrames[i] = -1;
     }
 
     // Initialize S3-FIFO's tables
@@ -111,6 +123,18 @@ void freeVMtable(vmTable_t** table)
     if ((*table)->ghostFrames != NULL) {
         free((*table)->ghostFrames);
     }
+    if ((*table)->firstLevelPages != NULL) {
+        free((*table)->firstLevelPages);
+    }
+    if ((*table)->firstLevelFrames != NULL) {
+        free((*table)->firstLevelFrames);
+    }
+    if ((*table)->secondLevelPages != NULL) {
+        free((*table)->secondLevelPages);
+    }
+    if ((*table)->secondLevelFrames != NULL) {
+        free((*table)->secondLevelFrames);
+    }    
     free(*table);
 }
 /*
